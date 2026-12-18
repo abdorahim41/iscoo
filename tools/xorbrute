@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""xorbrute FILE: try all 255 single-byte XOR keys on every long printable string in FILE and print the
+results that are clean lowercase/digit/underscore text, wrapped in the flag prefix found in a printf format."""
+import re, sys
+files = [x for x in sys.argv[1:] if __import__("os").path.isfile(x)]  # it has no options: use the first file given
+if not files:
+    sys.exit(__doc__.strip() + "\nIt takes no options, just the file name.")
+d = open(files[0], "rb").read()
+fmt = re.search(rb"([A-Za-z0-9_]+)\{%s\}", d)
+prefix = fmt.group(1).decode() if fmt else "FLAG"
+for s in sorted(set(re.findall(rb"[\x21-\x7e]{12,}", d))):
+    for k in range(1, 256):
+        p = bytes(c ^ k for c in s)
+        if re.fullmatch(rb"[0-9a-z_]+", p) and len(set(p)) > 5:  # skip runs like JJJJ
+            print(f"key={k} {s.decode()} -> {prefix}{{{p.decode()}}}")

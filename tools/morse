@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""morse FILE | morse '.... ..'  : decode Morse code.
+  text:  dots/dashes ('.-', also '_' or '·'), letters split by spaces, words by ' / ' or 3+ spaces
+  audio: .wav, raw 16-bit PCM with no header (a 'data' file), or anything sox can read (mp3, ogg): beeps are timed,
+         so the sample rate doesn't matter"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import wave
+
+CODE = {".-": "A", "-...": "B", "-.-.": "C", "-..": "D", ".": "E", "..-.": "F", "--.": "G", "....": "H", "..": "I",
+        ".---": "J", "-.-": "K", ".-..": "L", "--": "M", "-.": "N", "---": "O", ".--.": "P", "--.-": "Q", ".-.": "R",
+        "...": "S", "-": "T", "..-": "U", "...-": "V", ".--": "W", "-..-": "X", "-.--": "Y", "--..": "Z",
+        "-----": "0", ".----": "1", "..---": "2", "...--": "3", "....-": "4", ".....": "5", "-....": "6",
+        "--...": "7", "---..": "8", "----.": "9", ".-.-.-": ".", "--..--": ",", "..--..": "?", "-..-.": "/",
+        "-....-": "-", "-.--.": "(", "-.--.-": ")", "..--.-": "_", "-...-": "=", ".-.-.": "+", ".----.": "'",
+        "---...": ":", "-.-.--": "!", ".--.-.": "@", "...-..-": "$", ".-...": "&"}
+
+
+def from_text(t):
+    t = t.replace("_", "-").replace("·", ".").replace("−", "-").replace("|", "/")
+    words = [w for w in t.replace("/", "   ").split("   ") if w.strip()]
+    return " ".join("".join(CODE.get(c, "?") for c in w.split()) for w in words)
+
+
+def samples(path):
+    data = open(path, "rb").read()
+    if data[:4] == b"RIFF":
+        with wave.open(path) as w:
+            n, width, ch = w.getnframes(), w.getsampwidth(), w.getnchannels()
+            raw = w.readframes(n)
+        if width == 1:
+            return [b - 128 for b in raw[::ch]]
+        if width == 2:
+            return list(struct.unpack(f"<{len(raw) // 2}h", raw))[::ch]
+        raise SystemExit(f"unsupported wav sample width {width}")
+    if data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3") or data[:4] == b"OggS" or path.endswith((".mp3", ".ogg", ".flac")):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "a.wav")
+            r = subprocess.run(["sox", path, "-c", "1", "-b", "16", out], capture_output=True)
+            if r.returncode:
+                raise SystemExit("sox could not read the audio: " + r.stderr.decode(errors="replace")[:200])
+            return samples(out)
+    return list(struct.unpack(f"<{len(data) // 2}h", data[:len(data) // 2 * 2]))  # headerless: assume s16le PCM
+
+
+def from_audio(path):
+    x = samples(path)
+    win = 32
+    env = [max(abs(v) for v in x[i:i + win]) for i in range(0, len(x) - win, win)]
+    if not env:
+        raise SystemExit("no audio samples")
+    top = sorted(env)[int(len(env) * 0.98)]
+    on = [e > top * 0.35 for e in env]
+    runs, cur, n = [], on[0], 0
+    for v in on:
+        if v == cur:
+            n += 1
+        else:
+            runs.append((cur, n))
+            cur, n = v, 1
+    runs.append((cur, n))
+    tones = sorted(n for v, n in runs if v)
+    if not tones:
+        raise SystemExit("no beeps found")
+    tones = [t for t in tones if t >= tones[-1] * 0.08] or tones  # drop click-length blips
+    unit = tones[len(tones) // 4] if max(tones) > 2 * min(tones) else min(tones)  # mostly dits at the low end
+    # merge very short gaps/blips (noise) into their neighbours
+    out, sym = [], ""
+    for v, n in runs:
+        if v:
+            if n < unit * 0.4:
+                continue
+            sym += "-" if n > 2 * unit else "."
+        else:
+            if n > 5 * unit and sym:
+                out.append(sym)
+                out.append("/")
+                sym = ""
+            elif n > 2 * unit and sym:
+                out.append(sym)
+                sym = ""
+    if sym:
+        out.append(sym)
+    text = " ".join(out).strip(" /")
+    return text, from_text(text.replace(" / ", "   "))
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    arg = " ".join(sys.argv[1:])
+    if os.path.isfile(sys.argv[1]):
+        data = open(sys.argv[1], "rb").read()
+        if all(c in b".-_ /|\r\n\t" for c in data.strip()) and data.strip():
+            print(from_text(data.decode()))
+            return
+        code, text = from_audio(sys.argv[1])
+        print("morse:", code[:600])
+        print("text: ", text)
+    else:
+        print(from_text(arg))
+
+
+if __name__ == "__main__":
+    main()

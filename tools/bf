@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""bf FILE: run the Brainfuck code in FILE (prose lines around the code are ignored)."""
+import sys
+files = [x for x in sys.argv[1:] if __import__("os").path.isfile(x)]  # it has no options: use the first file given
+if not files:
+    sys.exit(__doc__.strip() + "\nIt takes no options, just the file name.")
+lines = [l.strip() for l in open(files[0], errors="replace") if l.strip()]
+code = "".join(c for l in lines if sum(c in "+-<>[].," for c in l) > 0.9 * len(l) for c in l if c in "+-<>[].")
+tape, p, i, out, stack, jump = [0] * 30000, 0, 0, [], [], {}
+for j, c in enumerate(code):
+    if c == "[": stack.append(j)
+    elif c == "]": k = stack.pop(); jump[j], jump[k] = k, j
+while i < len(code):
+    c = code[i]
+    if c == "+": tape[p] = (tape[p] + 1) % 256
+    elif c == "-": tape[p] = (tape[p] - 1) % 256
+    elif c == ">": p += 1
+    elif c == "<": p -= 1
+    elif c == ".": out.append(chr(tape[p]))
+    elif c == "[" and tape[p] == 0: i = jump[i]
+    elif c == "]" and tape[p] != 0: i = jump[i]
+    i += 1
+print("".join(out))

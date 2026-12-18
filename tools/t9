@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""t9 DIGITS...: decode phone-keypad text.
+  T9 (one digit per letter, 0 = space):   t9 7368362370   -> SENTENCES (dictionary words that fit each group)
+  multi-tap (presses separated by spaces): t9 44 33 555 555 666 -> HELLO
+Reads the digits from the arguments, or from a file/stdin."""
+import os
+import sys
+from itertools import groupby
+
+KEYS = {"2": "abc", "3": "def", "4": "ghi", "5": "jkl", "6": "mno", "7": "pqrs", "8": "tuv", "9": "wxyz"}
+L2D = {c: d for d, cs in KEYS.items() for c in cs}
+
+args = sys.argv[1:]
+if len(args) == 1 and os.path.isfile(args[0]):
+    text = open(args[0]).read()
+elif args:
+    text = " ".join(args)
+else:
+    text = sys.stdin.read()
+toks = [t for t in text.replace(",", " ").split() if t.isdigit()]
+if not toks:
+    sys.exit("usage: t9 DIGITS (T9: 0 = space) | t9 44 33 555 (multi-tap)")
+
+if len(toks) > 1 and all(len(set(t)) == 1 for t in toks):  # multi-tap: '44' = 2nd letter on key 4
+    out = ""
+    for t in toks:
+        if t[0] == "0":
+            out += " "
+        elif t[0] in KEYS:
+            cs = KEYS[t[0]]
+            out += cs[(len(t) - 1) % len(cs)]
+    print("multi-tap:", out.upper())
+    print("joined:", "_".join(out.upper().split()))
+    sys.exit()
+
+words = {}
+for path in ("/usr/share/dict/words", "/usr/share/dict/american-english",
+             os.path.join(os.path.dirname(os.path.realpath(__file__)), "words")):  # bundled copy (osm agent)
+    if os.path.exists(path):
+        for w in open(path, errors="ignore"):
+            w = w.strip().lower()
+            if w.isalpha() and w.isascii():
+                words.setdefault("".join(L2D[c] for c in w), []).append(w)
+        break
+digits = "".join(toks)
+best, alts = [], []
+for g in digits.split("0"):
+    if not g:
+        continue
+    cands = sorted(set(words.get(g, [])), key=lambda w: (len(w) != len(g), w))
+    best.append(cands[0].upper() if cands else "?" * len(g) + f"({g})")
+    if len(cands) > 1:
+        alts.append(f"{g}: {', '.join(c.upper() for c in cands[:8])}")
+print("T9:", " ".join(best))
+print("joined:", "_".join(best))  # ready to copy into a flag like OSM{WORD_WORD}: the 1.7B garbles the conversion itself
+if alts:
+    print("other words for some groups:\n  " + "\n  ".join(alts))
