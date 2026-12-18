@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OSM</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#0f1d24;color:#e3eef0;font:16px/1.7 "Segoe UI",Tahoma,sans-serif;color-scheme:dark}
+header,footer,#ask{display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%;max-width:860px;margin:auto;padding:10px}
+header strong{margin-inline-end:auto}
+main{flex:1;overflow:auto}
+#log{max-width:860px;margin:auto;padding:10px}
+.msg{margin:0 0 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{background:#1d424a;padding:8px 14px;border-radius:14px;width:fit-content;max-width:85%}
+pre,.log{direction:ltr;text-align:left;background:#172a33;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap;font:13px/1.5 Consolas,monospace}
+summary{color:#8fa8b0;cursor:pointer}
+#ask{background:#3a2f14;border-radius:12px}
+#ask[hidden]{display:none}
+#cmd{direction:ltr;text-align:left;width:100%;max-height:30vh;overflow:auto}
+textarea{flex:1;resize:none;padding:10px;border-radius:12px;border:1px solid #8fa8b0;background:#172a33;color:inherit;font:inherit}
+button,select{padding:8px 14px;border:0;border-radius:10px;background:#4cc3b9;color:#0f1d24;font:inherit;cursor:pointer}
+button:disabled{opacity:.4}
+</style></head><body>
+<header><strong>OSM <small id="status"></small></strong>
+<label><input type="checkbox" id="think"> التفكير</label>
+<select id="saved"></select><button id="new">محادثة جديدة</button></header>
+<main><div id="log"></div></main>
+<div id="ask" hidden><b>هل توافق على تنفيذ هذا الأمر؟</b><pre id="cmd"></pre><button id="yes">موافقة</button><button id="no">رفض</button></div>
+<footer><textarea id="q" rows="2" dir="auto" placeholder="اكتب المهمة… (Enter للإرسال)"></textarea><button id="send">إرسال</button><button id="stop">إيقاف</button></footer>
+<script>
+const $=id=>document.getElementById(id), H={'X-Token':'__TOKEN__'};
+const post=(p,d={})=>fetch(p,{method:'POST',headers:H,body:JSON.stringify(d)});
+let seen=0,current=[],session=Date.now(),busy=true,viewing=false,live=null;
+let store=[];try{store=JSON.parse(localStorage.osm||'[]')}catch(e){}
+
+function block(it){
+  const d=document.createElement('div');d.className='msg '+it.k;
+  let t=it.t;
+  if(it.k==='bot'){
+    const i=t.indexOf('</think>');
+    if(i>=0||t.startsWith('<think>')){
+      const x=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('div');
+      s.textContent='التفكير';p.dir='auto';
+      p.textContent=(i>=0?t.slice(0,i):t).replace('<think>','').trim();
+      x.append(s,p);if(p.textContent)d.append(x);
+      t=i>=0?t.slice(i+8):'';
+    }
+    t=t.trim();
+  }
+  const b=document.createElement('div');b.textContent=t;
+  if(it.k!=='log')b.dir='auto';
+  d.append(b);return d;
+}
+function show(list){$('log').textContent='';live=null;list.forEach(i=>$('log').append(block(i)))}
+function options(){
+  $('saved').textContent='';
+  $('saved').add(new Option('المحادثة الحالية',''));
+  store.forEach(s=>$('saved').add(new Option(s.name,s.id)));
+}
+function save(){
+  const first=current.find(i=>i.k==='user'&&!i.t.startsWith('/'));
+  if(!first)return;
+  store=store.filter(s=>s.id!==session);
+  store.unshift({id:session,name:first.t.slice(0,30),items:current});
+  store=store.slice(0,20);
+  try{localStorage.osm=JSON.stringify(store)}catch(e){}
+  options();
+}
+async function poll(){
+  try{
+    const r=await fetch('/state?since='+seen,{headers:H});
+    if(r.status===403){location.reload();return}
+    const s=await r.json();
+    const main=document.querySelector('main'),bottom=main.scrollHeight-main.scrollTop-main.clientHeight<80;
+    busy=s.busy;seen+=s.items.length;current.push(...s.items);
+    if(!viewing){
+      if(live){live.remove();live=null}
+      s.items.forEach(i=>$('log').append(block(i)));
+      if(s.live){live=block({k:'bot',t:s.live});$('log').append(live)}
+      if(bottom)main.scrollTop=1e9;
+    }
+    if(s.items.length)save();
+    $('ask').hidden=!s.ask;$('cmd').textContent=s.ask||'';
+    $('status').textContent=s.dead?'(توقف)':s.busy?'(يعمل…)':'(جاهز)';
+    $('send').disabled=$('new').disabled=busy||viewing||s.dead;
+    $('think').disabled=busy||viewing;
+    $('stop').disabled=!busy||s.dead;
+  }catch(e){$('status').textContent='(الخادم متوقف)'}
+  setTimeout(poll,400);
+}
+function send(){
+  const t=$('q').value.trim();
+  if(!t||$('send').disabled)return;
+  $('q').value='';$('send').disabled=true;post('/send',{text:t});
+}
+$('send').onclick=send;
+$('q').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};
+$('stop').onclick=()=>post('/stop');
+$('yes').onclick=()=>{$('ask').hidden=true;post('/answer',{ok:true})};
+$('no').onclick=()=>{$('ask').hidden=true;post('/answer',{ok:false})};
+$('think').onchange=()=>post('/send',{text:'/think '+($('think').checked?'on':'off')});
+$('new').onclick=()=>{post('/send',{text:'/reset'});current=[];session=Date.now();show([])};
+$('saved').onchange=()=>{
+  const s=store.find(x=>String(x.id)===$('saved').value);
+  viewing=!!s&&s.id!==session;
+  show(viewing?s.items:current);
+};
+options();poll();
+</script></body></html>

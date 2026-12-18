@@ -1,0 +1,8 @@
+# OSM agent (llama.cpp backend): no PyTorch needed
+rich>=13
+requests>=2.28
+transformers>=4.51
+tokenizers>=0.21
+jinja2>=3.1
+huggingface_hub>=0.34  # the `hf` command
+# optional: pip install torch  -> --backend hf (no llama-server) and the knowledge base's dense search
